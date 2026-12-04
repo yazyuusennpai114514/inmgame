@@ -1,13 +1,13 @@
 <!DOCTYPE html>
-<!-- saved from url=(0023)https://game.resuba.uk/ -->
-<html lang="ja"><head><meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
+<html lang="ja"><head><meta charset="UTF-8">
 
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 
 
     <title>TETRIS</title>
 <link rel="preconnect" href="https://fonts.googleapis.com/">
-<link href="./TETRIS_files/css2" rel="stylesheet">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=VT323&display=swap" rel="stylesheet">
 <style>
   :root {
     --bg-void: #0b0a14;
@@ -258,6 +258,67 @@
     .title { animation: none; }
     .scanlines { display: none; }
   }
+
+  /* ---------- Login / Ranking ---------- */
+  .user-line {
+    margin: -12px 0 16px;
+    min-height: 1.3em;
+    font-size: 1.2rem;
+    color: var(--accent-cyan);
+    text-align: center;
+    letter-spacing: 0.05em;
+  }
+
+  .auth-overlay { z-index: 20; line-height: 1.4; gap: 12px; }
+  .auth-overlay .overlay-text { font-size: 1.05rem; }
+  .auth-form {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    width: 100%;
+    max-width: 240px;
+  }
+  .auth-input {
+    width: 100%;
+    font-family: 'VT323', monospace;
+    font-size: 1.25rem;
+    color: var(--text-main);
+    background: var(--screen-bg);
+    border: 2px solid rgba(57,255,136,0.45);
+    border-radius: 4px;
+    padding: 6px 10px;
+  }
+  .auth-input:focus { outline: none; border-color: var(--accent-cyan); box-shadow: 0 0 8px rgba(8,217,255,0.5); }
+  .auth-buttons { display: flex; gap: 10px; }
+  .auth-buttons .pixel-btn { flex: 1; padding: 10px 6px; font-size: 0.65rem; }
+  .pixel-btn.alt { background: var(--accent-cyan); box-shadow: 0 4px 0 #0689a1; }
+  .pixel-btn.alt:active { box-shadow: 0 0 0 #0689a1; }
+  .pixel-btn:disabled { opacity: 0.5; cursor: default; }
+  .auth-error { min-height: 2.6em; font-size: 1rem; color: var(--accent-pink); }
+  .auth-hint { font-size: 0.95rem; color: var(--text-dim); }
+
+  .ranking { width: 100%; max-width: 486px; margin-top: 20px; }
+  .ranking ol {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    font-size: 1.2rem;
+    max-height: 340px;
+    overflow-y: auto;
+  }
+  .ranking li {
+    display: grid;
+    grid-template-columns: 2.4em 1fr auto 4.5em;
+    gap: 8px;
+    padding: 2px 0;
+    border-bottom: 1px dashed rgba(255,255,255,0.08);
+  }
+  .ranking li .rk { color: var(--text-dim); }
+  .ranking li .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ranking li .ln { color: var(--text-dim); text-align: right; }
+  .ranking li.me { color: var(--accent-green); }
+  .ranking li.top1 .rk { color: #ffd23f; }
+  .ranking .empty { color: var(--text-dim); font-size: 1.1rem; }
 </style>
 </head>
 <body>
@@ -268,6 +329,7 @@
 <!-- admax -->
   <h1 class="title">TETRIS</h1>
   <p class="subtitle">矢印キー / WASD で操作・QEで回転</p>
+  <p class="user-line" id="userLine"></p>
 
   <div class="cabinet">
     <div class="screen">
@@ -277,6 +339,19 @@
         <div class="overlay-text" id="overlayText">PAUSE</div>
         <div class="overlay-sub" id="overlaySub"></div>
         <button class="pixel-btn" id="restartBtn" style="display:none;">RESTART</button>
+      </div>
+      <div class="overlay auth-overlay hidden" id="authOverlay">
+        <div class="overlay-text">LOGIN</div>
+        <form class="auth-form" id="authForm">
+          <input class="auth-input" id="authUser" type="text" placeholder="ユーザー名" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="16" required>
+          <input class="auth-input" id="authPass" type="password" placeholder="パスワード" autocomplete="current-password" maxlength="128" required>
+          <div class="auth-buttons">
+            <button class="pixel-btn" id="loginBtn" type="submit">LOGIN</button>
+            <button class="pixel-btn alt" id="registerBtn" type="button">NEW</button>
+          </div>
+        </form>
+        <div class="auth-error" id="authError"></div>
+        <div class="auth-hint">初めての人は NEW で登録</div>
       </div>
     </div>
 
@@ -309,6 +384,11 @@
     </div>
   </div>
 
+  <div class="ranking panel-section">
+    <div class="label">RANKING</div>
+    <ol id="rankingList"><li class="empty">読み込み中...</li></ol>
+  </div>
+
   <p class="help-line">←→/AD で移動 / ↓・S でソフトドロップ / ↑・W・E で右回転、Q で左回転 / SPACE でハードドロップ / C でホールド / P で一時停止</p>
 
   <div class="touch-controls">
@@ -330,6 +410,7 @@
 <script>
 (function () {
   const COLS = 10, ROWS = 20, BLOCK = 30;
+  const API = 'https://game.api.resuba.uk';
 
   const canvas = document.getElementById('board');
   const ctx = canvas.getContext('2d');
@@ -364,6 +445,8 @@
   let flashRows = [];
   let dropCounter, dropInterval, lastTime;
   let bag = [];
+  let locked = true;        // ログインするまで操作を受け付けない
+  let currentUser = null;
 
   // ---------- Setup ----------
 
@@ -509,7 +592,7 @@
   }
 
   function togglePause() {
-    if (gameOver) return;
+    if (gameOver || locked) return;
     paused = !paused;
     if (paused) {
       showOverlay('PAUSE', 'P で再開 / PRESS P TO RESUME', false);
@@ -529,6 +612,7 @@
     if (collide(board, current, 0, 0)) {
       gameOver = true;
       showOverlay('GAME OVER', 'SCORE ' + score, true);
+      onGameOver();
     }
   }
 
@@ -711,6 +795,9 @@
   // ---------- Input ----------
 
   document.addEventListener('keydown', (e) => {
+    if (locked) return;
+    const tag = e.target && e.target.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA') return;
     switch (e.code) {
       case 'ArrowLeft':
       case 'KeyA':
@@ -775,13 +862,137 @@
   document.getElementById('btnHold').addEventListener('click', holdPiece);
   document.getElementById('btnPause').addEventListener('click', togglePause);
 
+  // ---------- API / Login / Ranking ----------
+
+  const authOverlay = document.getElementById('authOverlay');
+  const authForm = document.getElementById('authForm');
+  const authUser = document.getElementById('authUser');
+  const authPass = document.getElementById('authPass');
+  const authError = document.getElementById('authError');
+  const loginBtn = document.getElementById('loginBtn');
+  const registerBtn = document.getElementById('registerBtn');
+  const userLine = document.getElementById('userLine');
+  const rankingList = document.getElementById('rankingList');
+
+  async function api(path, body) {
+    const r = await fetch(API + path, {
+      method: body ? 'POST' : 'GET',
+      credentials: 'include',
+      headers: body ? { 'Content-Type': 'application/json' } : undefined,
+      body: body ? JSON.stringify(body) : undefined
+    });
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) throw Object.assign(new Error(data.error || 'error'), { status: r.status });
+    return data;
+  }
+
+  function authMessage(e, kind) {
+    switch (e.status) {
+      case 400: return 'ユーザー名は英数字と _ の3〜16文字、パスワードは8文字以上です';
+      case 401: return 'ユーザー名またはパスワードが違います';
+      case 409: return 'そのユーザー名は使われています';
+      case 429: return '試行が多すぎます。少し待ってください';
+      default:  return '通信エラーです。もう一度試してください';
+    }
+  }
+
+  async function doAuth(kind) {
+    const username = authUser.value.trim();
+    const password = authPass.value;
+    if (!username || !password) return;
+    authError.textContent = '';
+    loginBtn.disabled = registerBtn.disabled = true;
+    try {
+      const r = await api('/' + kind, { username, password });
+      authPass.value = '';
+      startAs(r.username);
+    } catch (e) {
+      authError.textContent = authMessage(e, kind);
+    } finally {
+      loginBtn.disabled = registerBtn.disabled = false;
+    }
+  }
+
+  authForm.addEventListener('submit', (e) => { e.preventDefault(); doAuth('login'); });
+  registerBtn.addEventListener('click', () => doAuth('register'));
+
+  function startAs(username) {
+    currentUser = username;
+    userLine.textContent = 'PLAYER: ' + username;
+    authOverlay.classList.add('hidden');
+    locked = false;
+    init();
+    refreshRanking();
+  }
+
+  function showAuth() {
+    authOverlay.classList.remove('hidden');
+    authUser.focus();
+  }
+
+  async function refreshRanking() {
+    let list;
+    try {
+      list = await api('/ranking');
+    } catch (e) {
+      rankingList.innerHTML = '';
+      const li = document.createElement('li');
+      li.className = 'empty';
+      li.textContent = 'ランキングを取得できませんでした';
+      rankingList.appendChild(li);
+      return;
+    }
+    rankingList.innerHTML = '';
+    if (!list.length) {
+      const li = document.createElement('li');
+      li.className = 'empty';
+      li.textContent = 'まだ記録がありません';
+      rankingList.appendChild(li);
+      return;
+    }
+    list.forEach((row, i) => {
+      const li = document.createElement('li');
+      if (i === 0) li.classList.add('top1');
+      if (currentUser && row.name.toLowerCase() === currentUser.toLowerCase()) li.classList.add('me');
+      const rk = document.createElement('span'); rk.className = 'rk'; rk.textContent = String(i + 1).padStart(2, '0');
+      const nm = document.createElement('span'); nm.className = 'nm'; nm.textContent = row.name;
+      const sc = document.createElement('span'); sc.className = 'sc'; sc.textContent = String(row.score).padStart(6, '0');
+      const ln = document.createElement('span'); ln.className = 'ln'; ln.textContent = row.lines + ' L';
+      li.append(rk, nm, sc, ln);
+      rankingList.appendChild(li);
+    });
+  }
+
+  async function onGameOver() {
+    const s = score, l = lines, lv = level;
+    if (!currentUser || s <= 0) { refreshRanking(); return; }
+    overlaySub.textContent = 'SCORE ' + s + ' / 送信中...';
+    let msg;
+    try {
+      await api('/score', { score: s, lines: l, level: lv });
+      msg = 'SCORE ' + s + ' / ランキング登録済み';
+    } catch (e) {
+      msg = 'SCORE ' + s + ' / 送信に失敗しました';
+    }
+    if (gameOver) overlaySub.textContent = msg;   // すでにリスタートしていたら触らない
+    refreshRanking();
+  }
+
   // ---------- Go ----------
 
   init();
+  paused = true;   // ログイン確認が終わるまで止めておく
   requestAnimationFrame(update);
+
+  (async function boot() {
+    try {
+      const r = await api('/me');
+      startAs(r.username);
+    } catch (e) {
+      showAuth();
+      refreshRanking();
+    }
+  })();
 })();
 </script>
-<script type="module" src="./TETRIS_files/vce701823e78c4301a35b7e07294d87301792088814092" integrity="sha512-UKNk8GbxkABxKcXYuLkO16EleLGUkcvJWtpSNmExE0Too3ZaFAxTscNWEc1OdAv5/BikHawapSCaiD2XCmp+Bw==" data-cf-beacon="{&quot;version&quot;:&quot;2024.11.0&quot;,&quot;token&quot;:&quot;babd451203444f839f98505208bdf162&quot;,&quot;r&quot;:1,&quot;spa&quot;:2}" crossorigin="anonymous"></script>
-
-
 </body></html>
